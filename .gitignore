@@ -1,0 +1,4 @@
+node_modules/
+screenshots/
+.vite-dev.log
+dist/
