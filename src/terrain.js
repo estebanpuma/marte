@@ -29,8 +29,26 @@ export function heightAt(x, z) {
   return dunes + swell + small - 4;
 }
 
+export const TERRAIN_SIZE = 1400;
+const SEG = 360;
+const CELL = TERRAIN_SIZE / SEG;
+const HALF = TERRAIN_SIZE / 2;
+
+// Altura exacta de la malla (misma triangulación que PlaneGeometry), para que el rover
+// y las huellas se apoyen en lo que se ve y no en la función continua.
+export function groundHeight(x, z) {
+  const gx = (x + HALF) / CELL, gz = (z + HALF) / CELL;
+  const ix = Math.floor(gx), iz = Math.floor(gz);
+  const fx = gx - ix, fz = gz - iz;
+  const x0 = ix * CELL - HALF, z0 = iz * CELL - HALF;
+  const ha = heightAt(x0, z0), hb = heightAt(x0, z0 + CELL);
+  const hc = heightAt(x0 + CELL, z0 + CELL), hd = heightAt(x0 + CELL, z0);
+  if (fx + fz <= 1) return ha + (hd - ha) * fx + (hb - ha) * fz;
+  return hc + (hb - hc) * (1 - fx) + (hd - hc) * (1 - fz);
+}
+
 export function createTerrain() {
-  const size = 1400, seg = 360;
+  const size = TERRAIN_SIZE, seg = SEG;
   const geo = new THREE.PlaneGeometry(size, size, seg, seg);
   geo.rotateX(-Math.PI / 2);
   const pos = geo.attributes.position;

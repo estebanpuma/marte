@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node scripts/copy-draco.mjs",
+    "predev": "node scripts/copy-draco.mjs",
     "dev": "vite --port 5173 --strictPort",
     "build": "vite build",
     "preview": "vite preview",

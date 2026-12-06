@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { createTerrain, heightAt, CAMERA_XZ } from './terrain.js';
+import { createTerrain, groundHeight, CAMERA_XZ } from './terrain.js';
+import { createRover } from './rover.js';
 import { createRocks } from './rocks.js';
 import { createSky } from './sky.js';
 import { createMoons } from './moons.js';
@@ -39,7 +39,7 @@ sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.radius = 6;          // penumbra suave
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.6;
-Object.assign(sun.shadow.camera, { left: -170, right: 170, top: 170, bottom: -170, near: 1, far: 900 });
+Object.assign(sun.shadow.camera, { left: -130, right: 130, top: 130, bottom: -130, near: 1, far: 900 });
 scene.add(sun, sun.target);
 
 // Luz ambiente cálida: el cielo polvoriento rellena las sombras de tono caramelo.
@@ -48,30 +48,60 @@ scene.add(new THREE.HemisphereLight(0xe8a66a, 0x5a2a16, 0.7));
 
 // ---------- Mundo ----------
 scene.add(createTerrain());
-scene.add(createRocks());
+const rocks = createRocks();
+scene.add(rocks.group);
 const moons = createMoons();
 scene.add(moons.group);
-// ---------- Cámara (sobre una cresta) ----------
+// ---------- Rover (arranca en la cresta, mirando al campo de dunas) ----------
+const startYaw = Math.atan2(-25, -160);
+const start = { x: CAMERA_XZ.x + Math.sin(startYaw) * 8, z: CAMERA_XZ.z + Math.cos(startYaw) * 8, yaw: startYaw };
+let rover = null;
+createRover({ ...start, colliders: rocks.colliders }).then((r) => {
+  rover = r;
+  scene.add(r.root, r.tracks);
+  snapCamera();
+}).catch((e) => console.error('No se pudo cargar el rover:', e));
+
+// ---------- Cámara de seguimiento ----------
 const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 4000);
-const groundY = heightAt(CAMERA_XZ.x, CAMERA_XZ.z);
-const camBase = new THREE.Vector3(CAMERA_XZ.x, groundY + 3, CAMERA_XZ.z);
-camera.position.copy(camBase);
-const target = new THREE.Vector3(CAMERA_XZ.x - 25, groundY - 2, CAMERA_XZ.z - 160);
+// Arrastrar con el mouse gira la cámara alrededor del rover; la rueda acerca/aleja.
+const follow = { dist: 9, height: 3.4, orbit: 0, drag: null };
+window.__follow = follow; // usado por npm run check para una vista lateral
+renderer.domElement.addEventListener('pointerdown', (e) => (follow.drag = { x: e.clientX, orbit: follow.orbit, h: follow.height }));
+addEventListener('pointerup', () => (follow.drag = null));
+addEventListener('pointermove', (e) => {
+  if (!follow.drag) return;
+  follow.orbit = follow.drag.orbit - (e.clientX - follow.drag.x) * 0.005;
+});
+renderer.domElement.addEventListener('wheel', (e) => {
+  follow.dist = THREE.MathUtils.clamp(follow.dist * (e.deltaY > 0 ? 1.1 : 0.9), 4.5, 40);
+  follow.height = follow.dist * 0.38;
+}, { passive: true });
 
-const dust = createDust(camBase);
+const camWanted = new THREE.Vector3(), lookWanted = new THREE.Vector3(), look = new THREE.Vector3();
+function followTarget() {
+  const s = rover ? rover.state : start;
+  const a = s.yaw + follow.orbit;
+  const gy = groundHeight(s.x, s.z);
+  camWanted.set(s.x - Math.sin(a) * follow.dist, gy + follow.height, s.z - Math.cos(a) * follow.dist);
+  camWanted.y = Math.max(camWanted.y, groundHeight(camWanted.x, camWanted.z) + 1.2);
+  lookWanted.set(s.x + Math.sin(a) * 12, gy + 1.2, s.z + Math.cos(a) * 12);
+}
+function snapCamera() {
+  followTarget();
+  camera.position.copy(camWanted);
+  look.copy(lookWanted);
+  camera.lookAt(look);
+}
+snapCamera();
+
+const dust = createDust(camera.position);
 scene.add(dust.points);
-camera.lookAt(target);
 
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(target);
-controls.enableDamping = true;
-controls.maxPolarAngle = Math.PI * 0.53;
-let userMoved = false;
-controls.addEventListener('start', () => (userMoved = true));
-
-// Sol: posición y caja de sombras siguen a la cámara.
+// Sol: posición y caja de sombras siguen al rover.
 function placeSun() {
-  const center = new THREE.Vector3(camera.position.x, 0, camera.position.z - 90);
+  const s = rover ? rover.state : start;
+  const center = new THREE.Vector3(s.x, groundHeight(s.x, s.z), s.z);
   sun.target.position.copy(center);
   sun.position.copy(center).addScaledVector(sunDir, 450);
 }
@@ -111,14 +141,17 @@ const timer = new THREE.Timer();
 let frames = 0;
 renderer.setAnimationLoop((now) => {
   timer.update(now);
-  const dt = Math.min(timer.getDelta(), 0.05);
+  const dt = Math.min(timer.getDelta(), 0.1);
   const t = timer.getElapsed();
 
-  if (!userMoved) {
-    // deriva cinematográfica lenta
-    camera.position.set(camBase.x + Math.sin(t * 0.05) * 6, camBase.y + Math.sin(t * 0.08) * 0.6, camBase.z);
-  }
-  controls.update();
+  if (rover) rover.update(dt);
+  followTarget();
+  const k = 1 - Math.exp(-dt * 4);
+  camera.position.lerp(camWanted, k);
+  camera.position.y = Math.max(camera.position.y, groundHeight(camera.position.x, camera.position.z) + 1.0);
+  look.lerp(lookWanted, k);
+  camera.lookAt(look);
+  dust.points.position.set(camera.position.x, camera.position.y - 10, camera.position.z);
   placeSun();
   sky.uniforms.uTime.value = t;
   grade.uniforms.uTime.value = t;
@@ -126,5 +159,5 @@ renderer.setAnimationLoop((now) => {
   dust.update(dt, t);
 
   composer.render();
-  if (++frames === 30) window.__marsReady = true;
+  if (rover && ++frames === 30) window.__marsReady = true;
 });

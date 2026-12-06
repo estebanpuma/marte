@@ -17,12 +17,12 @@ function softDot() {
 
 // Polvo en suspensión arrastrado por el viento.
 export function createDust(center, count = 2500) {
-  const box = new THREE.Vector3(260, 40, 260);
+  const box = new THREE.Vector3(220, 40, 220); // caja centrada en la cámara
   const pos = new Float32Array(count * 3);
   for (let i = 0; i < count; i++) {
     pos[i * 3] = (Math.random() - 0.5) * box.x;
     pos[i * 3 + 1] = Math.random() * box.y;
-    pos[i * 3 + 2] = 40 - Math.random() * box.z;
+    pos[i * 3 + 2] = (Math.random() - 0.5) * box.z;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -32,7 +32,7 @@ export function createDust(center, count = 2500) {
   });
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
-  points.position.set(center.x, center.y - 10, center.z - 40); // la caja termina en la cámara
+  points.position.set(center.x, center.y - 10, center.z);
 
   const wind = new THREE.Vector3(2.2, 0.15, 0.9);
   function update(dt, t) {
@@ -44,7 +44,7 @@ export function createDust(center, count = 2500) {
       a[j + 2] += wind.z * dt;
       if (a[j] > box.x / 2) a[j] -= box.x;
       if (a[j + 1] > box.y) a[j + 1] = 0;
-      if (a[j + 2] > 40) a[j + 2] -= box.z;
+      if (a[j + 2] > box.z / 2) a[j + 2] -= box.z;
     }
     geo.attributes.position.needsUpdate = true;
   }
